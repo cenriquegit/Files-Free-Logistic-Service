@@ -1,0 +1,103 @@
+{
+  "fase": 10,
+  "nombre": "Flota: Vehículos, Documentos, Mantenimiento, Combustible",
+  "rol": "Backend .NET Developer",
+  "objetivo_global": "Implementar el módulo de gestión de flota vehicular con CRUD de vehículos, registro de documentos con control de vencimiento, mantenimientos y registros de combustible con trazabilidad.",
+  "dependencia": "Fase 2 (maestros). No depende de NEA/PECOSA/Guía.",
+  "tiempo_estimado": "3 días",
+  "estado": "NO IMPLEMENTADA",
+  "motivo": "El módulo de flota NO forma parte del flujo principal de logística (Requerimiento → Cotización → OC → NEA → PECOSA → Guía de Remisión). Las tablas de flota no existen en la BD unificada Logistica-db.md. Las únicas referencias a vehículos en el flujo real son campos de texto simple (vehicle_plate VARCHAR) en dispatch.delivery_receipt y receiving.inbound_shipment. La gestión de flota es un dominio independiente que debe implementarse como un microservicio separado o en una fase posterior cuando se defina su esquema en la BD.",
+  "prerrequisitos": [
+    "Fase 2 funcional (almacenes, proveedores).",
+    "Conocer las secciones de flota existentes en el frontend (VehicleList, VehicleDetail, VehicleDocuments, Maintenance, Fuel, FuelHistory)."
+  ],
+  "reglas_estrictas": [
+    "Los documentos vehiculares deben tener tipo (SOAT, REV_TECNICA, SEGURO) y fechas de emisión y vencimiento.",
+    "El registro de combustible debe incluir galones, costo unitario (o total) y kilometraje.",
+    "El mantenimiento debe incluir tipo, descripción, costo y kilometraje.",
+    "Todos los registros llevan trazabilidad del vehículo por ID."
+  ],
+  "tareas": [
+    {
+      "id": "10.1",
+      "accion": "Crear entidad Vehicle",
+      "archivos": ["Core/Models/Vehicle.cs"],
+      "detalle": "NO IMPLEMENTADO. Pendiente de definición de esquema en Logistica-db.md."
+    },
+    {
+      "id": "10.2",
+      "accion": "Crear entidad VehicleDocument",
+      "archivos": ["Core/Models/VehicleDocument.cs"],
+      "detalle": "NO IMPLEMENTADO. Pendiente de definición de esquema en Logistica-db.md."
+    },
+    {
+      "id": "10.3",
+      "accion": "Crear entidad MaintenanceRecord",
+      "archivos": ["Core/Models/MaintenanceRecord.cs"],
+      "detalle": "NO IMPLEMENTADO. Pendiente de definición de esquema en Logistica-db.md."
+    },
+    {
+      "id": "10.4",
+      "accion": "Crear entidad FuelRecord",
+      "archivos": ["Core/Models/FuelRecord.cs"],
+      "detalle": "NO IMPLEMENTADO. Pendiente de definición de esquema en Logistica-db.md."
+    },
+    {
+      "id": "10.5",
+      "accion": "Actualizar DbContext y UnitOfWork",
+      "archivos": [
+        "Infrastructure/Data/ApplicationDbContext.cs",
+        "Core/Interfaces/IUnitOfWork.cs",
+        "Infrastructure/Repositories/UnitOfWork.cs"
+      ],
+      "detalle": "NO IMPLEMENTADO."
+    },
+    {
+      "id": "10.6",
+      "accion": "Crear servicios e interfaces",
+      "archivos": [
+        "Core/Services/IVehicleService.cs",
+        "Core/Services/IVehicleDocumentService.cs",
+        "Core/Services/IMaintenanceService.cs",
+        "Core/Services/IFuelService.cs",
+        "Infrastructure/Services/VehicleService.cs",
+        "Infrastructure/Services/VehicleDocumentService.cs",
+        "Infrastructure/Services/MaintenanceService.cs",
+        "Infrastructure/Services/FuelService.cs"
+      ],
+      "detalle": "NO IMPLEMENTADO."
+    },
+    {
+      "id": "10.7",
+      "accion": "Crear DTOs de API",
+      "archivos": [
+        "API/DTOs/Requests/CreateVehicleRequest.cs",
+        "API/DTOs/Requests/UpdateVehicleRequest.cs",
+        "API/DTOs/Requests/CreateVehicleDocumentRequest.cs",
+        "API/DTOs/Requests/CreateMaintenanceRequest.cs",
+        "API/DTOs/Requests/CreateFuelRecordRequest.cs",
+        "API/DTOs/Responses/VehicleResponse.cs",
+        "API/DTOs/Responses/VehicleDocumentResponse.cs",
+        "API/DTOs/Responses/MaintenanceResponse.cs",
+        "API/DTOs/Responses/FuelRecordResponse.cs"
+      ],
+      "detalle": "NO IMPLEMENTADO."
+    },
+    {
+      "id": "10.8",
+      "accion": "Crear controladores",
+      "archivos": [
+        "API/Controllers/VehiclesController.cs"
+      ],
+      "detalle": "NO IMPLEMENTADO."
+    },
+    {
+      "id": "10.9",
+      "accion": "Registrar servicios en Program.cs",
+      "detalle": "NO IMPLEMENTADO."
+    }
+  ],
+  "validaciones": [],
+  "entregables": [],
+  "referencias": []
+}

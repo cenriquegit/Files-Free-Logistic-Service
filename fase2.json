@@ -1,0 +1,121 @@
+{
+  "fase": 2,
+  "nombre": "Maestros: Productos, Almacenes, Proveedores",
+  "rol": "Backend .NET Developer",
+  "objetivo_global": "Implementar las entidades y endpoints CRUD para los maestros de logística (Supplier, Warehouse) y crear un proxy HTTP para consumir el catálogo de productos desde product-catalog-service.",
+  "dependencia": "Fase 1 completada.",
+  "tiempo_estimado": "2 días",
+  "prerrequisitos": [
+    "Fase 1 ejecutada y solución compilando.",
+    "Leer el esquema unificado en Logistica-db.md (v2).",
+    "Conocer la URL base del product-catalog-service."
+  ],
+  "reglas_estrictas": [
+    "Las entidades deben mapear exactamente las tablas existentes logistics.supplier y wms.warehouse.",
+    "El código de proveedor (supplier_code) y el código de almacén (code) deben ser únicos por organización.",
+    "El proveedor requiere un party_id válido (debe existir en identity.party).",
+    "El estatus solo acepta ACTIVE / INACTIVE.",
+    "El proxy de productos debe ser un HttpClient tipificado con BaseAddress configurable."
+  ],
+  "tareas": [
+    {
+      "id": "2.1",
+      "accion": "Crear entidad Supplier",
+      "archivos": ["Core/Models/Supplier.cs"],
+      "detalle": "Mapear la tabla logistics.supplier con data annotations exactas. Columnas: id, legacy_id, legacy_source, supplier_code, party_id, status, created_at. Usar nombres de columna en snake_case."
+    },
+    {
+      "id": "2.2",
+      "accion": "Crear entidad Warehouse",
+      "archivos": ["Core/Models/Warehouse.cs"],
+      "detalle": "Mapear wms.warehouse. Columnas: id, code, name, warehouse_type_id, organization_id, address_id, responsible_worker_id, description, status_code, created_by, created_at, updated_at."
+    },
+    {
+      "id": "2.3",
+      "accion": "Agregar DbSets en ApplicationDbContext",
+      "archivos": ["Infrastructure/Data/ApplicationDbContext.cs"],
+      "detalle": "Añadir public DbSet<Supplier> Suppliers { get; set; } y public DbSet<Warehouse> Warehouses { get; set; }."
+    },
+    {
+      "id": "2.4",
+      "accion": "Actualizar IUnitOfWork y su implementación",
+      "archivos": [
+        "Core/Interfaces/IUnitOfWork.cs",
+        "Infrastructure/Repositories/UnitOfWork.cs"
+      ],
+      "detalle": "Agregar propiedades IRepository<Supplier> Suppliers e IRepository<Warehouse> Warehouses. Implementar en UnitOfWork."
+    },
+    {
+      "id": "2.5",
+      "accion": "Crear interfaces de servicio",
+      "archivos": [
+        "Core/Services/ISupplierService.cs",
+        "Core/Services/IWarehouseService.cs"
+      ],
+      "detalle": "Métodos: GetAllAsync (paginado), GetByIdAsync, CreateAsync, UpdateAsync, ToggleStatusAsync (cambiar ACTIVE/INACTIVE)."
+    },
+    {
+      "id": "2.6",
+      "accion": "Implementar SupplierService con validación de party_id",
+      "archivos": ["Infrastructure/Services/SupplierService.cs"],
+      "detalle": "Al crear un Supplier, hacer una petición HTTP GET a identity-service para verificar que el party_id existe. Si no existe, lanzar BusinessException con código 'PARTY_NOT_FOUND'. Validar duplicidad de supplier_code."
+    },
+    {
+      "id": "2.7",
+      "accion": "Implementar WarehouseService",
+      "archivos": ["Infrastructure/Services/WarehouseService.cs"],
+      "detalle": "Validar código único por organización. Soporte para soft delete o cambio de estado."
+    },
+    {
+      "id": "2.8",
+      "accion": "Crear cliente de catálogo de productos",
+      "archivos": [
+        "Core/Interfaces/IProductCatalogClient.cs",
+        "Infrastructure/Services/ProductCatalogClient.cs"
+      ],
+      "detalle": "Interface con métodos: Task<ProductDto?> GetByIdAsync(int id), Task<IEnumerable<ProductDto>> SearchAsync(string query, int maxResults = 20). Implementación: usa HttpClient inyectado. Registrar en Program.cs con AddHttpClient<IProductCatalogClient, ProductCatalogClient>(client => { client.BaseAddress = new Uri(configuration['ProductCatalogService:BaseUrl']); })."
+    },
+    {
+      "id": "2.9",
+      "accion": "Crear DTOs de API",
+      "archivos": [
+        "API/DTOs/Requests/CreateSupplierRequest.cs",
+        "API/DTOs/Requests/UpdateSupplierRequest.cs",
+        "API/DTOs/Responses/SupplierResponse.cs",
+        "API/DTOs/Requests/CreateWarehouseRequest.cs",
+        "API/DTOs/Requests/UpdateWarehouseRequest.cs",
+        "API/DTOs/Responses/WarehouseResponse.cs"
+      ],
+      "detalle": "Requests con [Required], [MaxLength], etc. Responses planos sin referencias circulares."
+    },
+    {
+      "id": "2.10",
+      "accion": "Crear controladores",
+      "archivos": [
+        "API/Controllers/SuppliersController.cs",
+        "API/Controllers/WarehousesController.cs",
+        "API/Controllers/ProductsController.cs"
+      ],
+      "detalle": "SuppliersController: GET /api/v1/logistics/suppliers, GET /api/v1/logistics/suppliers/{id}, POST /api/v1/logistics/suppliers, PUT /api/v1/logistics/suppliers/{id}, PATCH /api/v1/logistics/suppliers/{id}/status. WarehouseController: análogo. ProductsController: GET /api/v1/logistics/products?search=&page=&pageSize= (consume IProductCatalogClient), GET /api/v1/logistics/products/{id}."
+    },
+    {
+      "id": "2.11",
+      "accion": "Registrar servicios en Program.cs",
+      "detalle": "AddScoped<ISupplierService, SupplierService>(); AddScoped<IWarehouseService, WarehouseService>(); AddHttpClient<IProductCatalogClient, ProductCatalogClient>();"
+    }
+  ],
+  "validaciones": [
+    "POST /suppliers con party_id inexistente -> 422 'PARTY_NOT_FOUND'.",
+    "POST /suppliers con party_id válido -> 201 Created y supplier_code único.",
+    "PUT /suppliers/{id} -> 204 NoContent.",
+    "PATCH /suppliers/{id}/status -> alterna entre ACTIVE e INACTIVE.",
+    "GET /products?search=lapiz -> devuelve lista desde product-catalog-service."
+  ],
+  "entregables": [
+    "Maestros Supplier y Warehouse con CRUD completo.",
+    "Proxy de productos funcionando."
+  ],
+  "referencias": [
+    "Logistica-db.md (v2) para columnas de supplier, warehouse y tablas externas."
+  ]
+}

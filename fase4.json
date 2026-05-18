@@ -1,0 +1,92 @@
+{
+  "fase": 4,
+  "nombre": "Cotizaciones y Evaluación",
+  "rol": "Backend .NET Developer",
+  "objetivo_global": "Implementar la creación de cotizaciones por línea de requerimiento (máximo 3 por línea), el flujo desde REGISTERED hasta evaluación (APPROVED/REJECTED/CANCELED) con cuadro comparativo.",
+  "dependencia": "Fase 3 completada.",
+  "tiempo_estimado": "3 días",
+  "prerrequisitos": [
+    "Fase 3 funcional (requerimientos con líneas).",
+    "Conocer las tablas sourcing.quotation y sourcing.quotation_detail en Logistica-db.md (v2)."
+  ],
+  "reglas_estrictas": [
+    "Máximo 3 cotizaciones por requisition_detail_id.",
+    "Solo se puede aprobar UNA cotización por línea de requerimiento; al aprobar una, las demás deben pasar a REJECTED automáticamente.",
+    "Una cotización expira (se marca CANCELED) si validity_date < today y estado es REGISTERED.",
+    "La BD no tiene estado SUBMITTED — el flujo va directo REGISTERED → APPROVED/REJECTED/CANCELED.",
+    "Cotización siempre vinculada a un producto del catálogo (product_id FK a catalog.product)."
+  ],
+  "tareas": [
+    {
+      "id": "4.1",
+      "accion": "Crear entidad Quotation",
+      "archivos": ["Core/Models/Quotation.cs"],
+      "detalle": "HEADER: mapear sourcing.quotation. Columnas: id, organization_id, quotation_code (autogenerado COT-{año}-{seq}), supplier_id, supplier_quotation_code (nullable), quotation_date, currency_id, exchange_rate, validity_until (nullable), payment_terms, delivery_terms, notes, status_code (default 'REGISTERED'), created_by, created_at, updated_at. Navigation: List<QuotationDetail> Details."
+    },
+    {
+      "id": "4.1b",
+      "accion": "Crear entidad QuotationDetail",
+      "archivos": ["Core/Models/QuotationDetail.cs"],
+      "detalle": "DETALLE: mapear sourcing.quotation_detail. Columnas: id, quotation_id (FK), requisition_detail_id, line_number, offered_product_id (nullable), offered_description, brand, model, quantity, uom_id, unit_price, discount_amount, tax_amount, total_amount, lead_time_days, warranty_terms, technical_compliance, notes, status_code, created_by, created_at, updated_at."
+    },
+    {
+      "id": "4.2",
+      "accion": "Actualizar DbContext y UnitOfWork",
+      "archivos": [
+        "Infrastructure/Data/ApplicationDbContext.cs",
+        "Core/Interfaces/IUnitOfWork.cs",
+        "Infrastructure/Repositories/UnitOfWork.cs"
+      ],
+      "detalle": "Agregar DbSet<Quotation> Quotations, DbSet<QuotationDetail> QuotationDetails. Exponer IRepository<Quotation> Quotations e IRepository<QuotationDetail> QuotationDetails en IUnitOfWork. Configurar relación Quotation -> QuotationDetails con cascada."
+    },
+    {
+      "id": "4.3",
+      "accion": "Crear IQuotationService e implementación",
+      "archivos": [
+        "Core/Services/IQuotationService.cs",
+        "Infrastructure/Services/QuotationService.cs"
+      ],
+      "detalle": "Métodos (todos con long id):\n- CreateAsync(Quotation header, QuotationDetail detail): validar máx 3 por requisition_detail_id, validar supplier/detail existen, generar código COT-{año}-{seq}, calcular total_amount = unit_price * quantity. Estado inicial REGISTERED.\n- SubmitAsync(long id): valida vigencia desde REGISTERED (no cambia estado — BD no tiene SUBMITTED).\n- EvaluateAsync(long id, string decision, string? reason): solo desde REGISTERED. APPROVED -> auto-rechaza otras de misma línea. REJECTED -> solo esta.\n- GetByRequisitionIdAsync(long requisitionId): retorna lista con detalles.\n- GetComparisonDataAsync(long requisitionDetailId): retorna cotizaciones comparables."
+    },
+    {
+      "id": "4.4",
+      "accion": "Crear DTOs de API",
+      "archivos": [
+        "API/DTOs/Requests/CreateQuotationRequest.cs",
+        "API/DTOs/Requests/EvaluateQuotationRequest.cs",
+        "API/DTOs/Responses/QuotationResponse.cs",
+        "API/DTOs/Responses/QuotationComparisonResponse.cs"
+      ],
+      "detalle": "CreateQuotationRequest: OrganizationId, SupplierId (required), SupplierQuotationCode, CurrencyId, ExchangeRate, ValidityUntil, PaymentTerms, DeliveryTerms, Notes, CreatedBy + datos de línea: RequisitionDetailId, ProductId (nullable), UomId, LeadTimeDays, UnitPrice, Quantity. EvaluateQuotationRequest: decision, reason. QuotationResponse incluye header + List<QuotationDetailResponse>."
+    },
+    {
+      "id": "4.5",
+      "accion": "Crear QuotationsController",
+      "archivos": ["API/Controllers/QuotationsController.cs"],
+      "detalle": "Endpoints:\n- POST /api/v1/logistics/quotations\n- GET /api/v1/logistics/quotations?requisitionId={id} (agrupado por producto)\n- GET /api/v1/logistics/quotations/{id}\n- PATCH /api/v1/logistics/quotations/{id}/submit\n- PATCH /api/v1/logistics/quotations/{id}/evaluate (body: { decision, reason })\n- GET /api/v1/logistics/quotations/comparison?requisitionDetailId={id}"
+    },
+    {
+      "id": "4.6",
+      "accion": "Registrar servicios en Program.cs",
+      "detalle": "builder.Services.AddScoped<IQuotationService, QuotationService>();"
+    }
+  ],
+  "validaciones": [
+    "Crear 4ta cotización para misma línea -> 422 BusinessException 'MAX_QUOTATIONS_REACHED'.",
+    "Submit: solo valida REGISTERED y vigencia (BD no tiene SUBMITTED).",
+    "Evaluate APPROVED: cotización -> APPROVED, otras mismas línea -> REJECTED.",
+    "Evaluate REJECTED: solo esta -> REJECTED.",
+    "GET /comparison?requisitionDetailId=5 devuelve tabla con columnas comparables.",
+    "Intentar evaluar cotización ya evaluada -> 422."
+  ],
+  "entregables": [
+    "Cotizaciones funcionales con regla de máximo 3, evaluación y cuadro comparativo."
+  ],
+  "modelos_adicionales": [
+    "QuotationAttachment.cs – archivos adjuntos a cotización (sourcing.quotation_attachment).",
+    "SourcingAward.cs – adjudicación formal, se crea desde PurchaseOrderService (sourcing.sourcing_award)."
+  ],
+  "referencias": [
+    "Logistica-db.md (v2) para tablas sourcing.quotation y sourcing.quotation_detail."
+  ]
+}

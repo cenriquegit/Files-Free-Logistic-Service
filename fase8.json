@@ -1,0 +1,92 @@
+{
+  "fase": 8,
+  "nombre": "PECOSA (Pedido de Comprobante de Salida)",
+  "rol": "Backend .NET Developer",
+  "objetivo_global": "Implementar el flujo completo de PECOSA: creación con líneas de detalle, aprobación, atención con descuento de stock en transacción atómica (OUTBOUND_ISSUE), reposición cuando no hay stock suficiente, y confirmación de entrega.",
+  "dependencia": "Fase 7 (stock funcional).",
+  "tiempo_estimado": "3 días",
+  "prerrequisitos": [
+    "Fase 7 funcional (consulta de stock operativa).",
+    "Conocer las tablas dispatch.pecosa y dispatch.pecosa_detail en Logistica-db.md (v2)."
+  ],
+  "reglas_estrictas": [
+    "La tabla real es dispatch.pecosa (no logistics.pecosa). Columnas: origin_warehouse_id, delivery_type_code (INTERNAL/EXTERNAL), department_id, requester_worker_id, cost_center_id, issue_date.",
+    "La atención de PECOSA descuenta stock en ims.inventory_stock y registra movimiento OUTBOUND_ISSUE en ims.inventory_movement, en una transacción atómica.",
+    "Si una línea no tiene stock suficiente, se reporta como PENDIENTE_REPOSICION (no cambia estado en BD).",
+    "La PECOSA usa delivery_type_code (INTERNAL/EXTERNAL) en lugar de motivos de salida enumerados. El catálogo está en dispatch.pecosa_delivery_type.",
+    "No existen campos booleanos de firmas ni transporte en dispatch.pecosa. El estado y los timestamps (approved_by, delivered_by) manejan la trazabilidad.",
+    "Los estados en BD son: DRAFT, SUBMITTED, APPROVED, DELIVERED, CANCELED (códigos en inglés).",
+    "La PECOSA se vincula a delivery_receipt (guía de remisión) 1:1 vía dispatch.delivery_receipt.pecosa_id."
+  ],
+  "tareas": [
+    {
+      "id": "8.1",
+      "accion": "Crear entidad Pecosa",
+      "archivos": ["Core/Models/Pecosa.cs"],
+      "detalle": "Mapear dispatch.pecosa. Columnas: id, organization_id, pecosa_code (formato PEC-{año}-{seq}), origin_warehouse_id, delivery_type_code (INTERNAL/EXTERNAL), destination_warehouse_id (nullable), department_id, requester_worker_id, cost_center_id, issue_date, status_code (default 'DRAFT'), notes, approved_by, approved_at, delivered_by, delivered_at, created_by, created_at, updated_at. SIN booleanos de firma, transporte, ni campos financieros."
+    },
+    {
+      "id": "8.2",
+      "accion": "Crear entidad PecosaLine",
+      "archivos": ["Core/Models/PecosaLine.cs"],
+      "detalle": "Mapear dispatch.pecosa_detail. Columnas: id, pecosa_id, line_number, product_id, uom_id, quantity, unit_cost, total_cost, lot_code, serial_number, expiration_date, notes, created_at, updated_at. SIN campos marca, modelo, serie, centro_costo, requiere_devolucion."
+    },
+    {
+      "id": "8.3",
+      "accion": "Actualizar DbContext y UnitOfWork",
+      "archivos": [
+        "Infrastructure/Data/ApplicationDbContext.cs",
+        "Core/Interfaces/IUnitOfWork.cs",
+        "Infrastructure/Repositories/UnitOfWork.cs"
+      ],
+      "detalle": "Agregar DbSet<Pecosa> Pecosas y DbSet<PecosaLine> PecosaLines. Exponer IRepository<Pecosa> e IRepository<PecosaLine> en IUnitOfWork."
+    },
+    {
+      "id": "8.4",
+      "accion": "Crear IPecosaService e implementación",
+      "archivos": [
+        "Core/Services/IPecosaService.cs",
+        "Infrastructure/Services/PecosaService.cs"
+      ],
+      "detalle": "Métodos (todos con long):\n- CreateAsync(Pecosa pecosa, List<PecosaLine> lines): generar código PEC-{año}-{seq}. Estado inicial DRAFT.\n- GetByIdAsync(long id): incluir líneas.\n- GetAllAsync(PecosaFilter filter): filtros por status, fechas.\n- ApproveAsync(long id): DRAFT -> APPROVED.\n- AttendAsync(long id, List<(long LineId, decimal QuantityAttended)> lines): en transacción, descontar stock de ims.inventory_stock, crear InventoryMovement (OUTBOUND_ISSUE). Reportar líneas sin stock como PENDIENTE_REPOSICION. NO cambia estado (separa attend de deliver).\n- DeliverAsync(long id): APPROVED -> DELIVERED.\n- GetRepositionDataAsync(long id): retorna department_id, cost_center_id y líneas para crear nuevo requerimiento.\n- CancelAsync(long id, string reason): CANCELED si no está DELIVERED."
+    },
+    {
+      "id": "8.5",
+      "accion": "Crear DTOs de API",
+      "archivos": [
+        "API/DTOs/Requests/CreatePecosaRequest.cs",
+        "API/DTOs/Requests/AttendPecosaRequest.cs",
+        "API/DTOs/Requests/PecosaFilterRequest.cs",
+        "API/DTOs/Responses/PecosaResponse.cs",
+        "API/DTOs/Responses/PecosaLineResponse.cs"
+      ],
+      "detalle": "CreatePecosaRequest: OrganizationId, OriginWarehouseId, DeliveryTypeCode (default INTERNAL), DestinationWarehouseId, DepartmentId, RequesterWorkerId, CostCenterId, IssueDate, Notes, CreatedBy, Lines (List<PecosaLineRequest> con ProductId, UomId, Quantity, UnitCost, LotCode, SerialNumber, ExpirationDate). AttendPecosaRequest: Lines (List<AttendLineItem> con PecosaLineId, QuantityAttended). PecosaResponse: todos los campos del modelo."
+    },
+    {
+      "id": "8.6",
+      "accion": "Crear PecosaController",
+      "archivos": ["API/Controllers/PecosaController.cs"],
+      "detalle": "Endpoints:\n- POST /api/v1/logistics/pecosa\n- GET /api/v1/logistics/pecosa?status=&startDate=&endDate=&page=&pageSize=\n- GET /api/v1/logistics/pecosa/{id}\n- PATCH /api/v1/logistics/pecosa/{id}/approve\n- PATCH /api/v1/logistics/pecosa/{id}/attend (body: { lines: [{ pecosaLineId, quantityAttended }] })\n- PATCH /api/v1/logistics/pecosa/{id}/deliver\n- POST /api/v1/logistics/pecosa/{id}/create-requisition\n- PATCH /api/v1/logistics/pecosa/{id}/cancel (body: { reason })\n- GET /api/v1/logistics/pecosa/{id}/pdf (mock)"
+    },
+    {
+      "id": "8.7",
+      "accion": "Registrar servicios en Program.cs",
+      "detalle": "builder.Services.AddScoped<IPecosaService, PecosaService>();"
+    }
+  ],
+  "validaciones": [
+    "POST /pecosa con datos válidos -> 201 con código PEC autogenerado.",
+    "PATCH /pecosa/{id}/approve -> estado APPROVED.",
+    "PATCH /pecosa/{id}/attend con stock suficiente -> descuenta stock, movimientos OUTBOUND_ISSUE creados.",
+    "PATCH /pecosa/{id}/attend con stock insuficiente -> línea reportada PENDIENTE_REPOSICION.",
+    "PATCH /pecosa/{id}/deliver -> estado DELIVERED.",
+    "POST /pecosa/{id}/create-requisition -> retorna estructura para nuevo requerimiento.",
+    "Intentar cancelar PECOSA entregada -> 422."
+  ],
+  "entregables": [
+    "PECOSA funcional con atención, descuento de stock, reposición y entrega."
+  ],
+  "referencias": [
+    "Logistica-db.md (v2) – tablas dispatch.pecosa y dispatch.pecosa_detail."
+  ]
+}

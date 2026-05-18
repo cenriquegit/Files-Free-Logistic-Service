@@ -1,0 +1,104 @@
+{
+  "fase": 11,
+  "nombre": "Integración Frontend-Backend y Generación de PDFs",
+  "rol": "Full Stack (.NET + Blazor)",
+  "objetivo_global": "Conectar el frontend Blazor (34 secciones en Features/Logistics/Pages) con los endpoints reales del logistics-service, eliminar toda dependencia de datos mock, activar la generación de PDFs con QuestPDF siguiendo estrictamente las plantillas NEA.md y PECOSA.md, y crear el componente visor XML para la carga de guías.",
+  "dependencia": "Fases 1 a 10 completadas.",
+  "tiempo_estimado": "4 días",
+  "prerrequisitos": [
+    "Todas las fases anteriores completadas y funcionales.",
+    "Acceso al proyecto blazor-components para crear el visor XML.",
+    "Acceso al proyecto Client.Web.Blazor para actualizar las 34 secciones.",
+    "Conocer las plantillas NEA.md y PECOSA.md al detalle."
+  ],
+  "reglas_estrictas": [
+    "Todas las secciones del frontend deben consumir los endpoints reales, no datos mock.",
+    "Los PDFs deben generarse con QuestPDF (licencia MIT) recreando exactamente las secciones A-H de NEA.md y PECOSA.md.",
+    "Los archivos PDF se generan on-demand, se guardan en disco, y su ruta se registra en BD junto con los campos de firma.",
+    "El visor de XML (NeoXmlViewer) debe ser un componente reutilizable en blazor-components.",
+    "NO se debe romper el funcionamiento actual del frontend; hacer cambios incrementales."
+  ],
+  "tareas": [
+    {
+      "id": "11.1",
+      "accion": "Crear LogisticsApiClient en el frontend Blazor",
+      "archivos": ["Client.Web.Blazor/Features/Logistics/Services/LogisticsApiClient.cs"],
+      "detalle": "Crear un servicio HTTP que encapsule todas las llamadas al logistics-service. Métodos por cada endpoint (GetSuppliersAsync, CreateRequisitionAsync, GetQuotationsAsync, CreateNeaAsync, etc.). Usar HttpClient inyectado con delegating handler que agregue X-Tenant-Token y JWT automáticamente."
+    },
+    {
+      "id": "11.2",
+      "accion": "Crear DTOs compartidos en NeoPlus.Shared.Contracts",
+      "archivos": ["NeoPlus.Shared.Contracts/LogisticsDtos/..."],
+      "detalle": "Crear records o clases planas para: RequisitionDto, QuotationDto, PurchaseOrderDto, NeaDto, NeaLineDto, PecosaDto, PecosaLineDto, RemissionGuideDto, StockDto, StockMovementDto, VehicleDto, VehicleDocumentDto, MaintenanceDto, FuelDto. Colocarlos en namespace NeoPlus.Shared.Contracts.Logistics."
+    },
+    {
+      "id": "11.3",
+      "accion": "Actualizar las 34 secciones del frontend",
+      "archivos": ["Features/Logistics/Pages/*.razor", "Features/Logistics/Pages/*.razor.cs"],
+      "detalle": "Reemplazar MockLogisticsDataProvider por inyección de LogisticsApiClient. Agregar estados de carga (NeoProgressOverlay), manejo de errores (NeoAlert, NeoInlineMessage), confirmaciones (NeoConfirmDialog) y autorización (NeoAuthorize, NeoVisibilityGuard). Adaptar los bindings de los componentes Neo (NeoGrid, NeoForm, NeoSelect, etc.) a los DTOs reales."
+    },
+    {
+      "id": "11.4",
+      "accion": "Registrar LogisticsApiClient y configurar HttpClient en Program.cs del frontend",
+      "detalle": "Agregar: builder.Services.AddHttpClient<LogisticsApiClient>(client => { client.BaseAddress = new Uri(builder.Configuration['GatewayBaseUrl'] + 'logistics/'); }).AddHttpMessageHandler<AuthenticationDelegatingHandler>();"
+    },
+    {
+      "id": "11.5",
+      "accion": "Implementar generación de PDFs con QuestPDF en el backend",
+      "archivos": [
+        "Infrastructure/DocumentGeneration/NeaDocument.cs",
+        "Infrastructure/DocumentGeneration/PecosaDocument.cs",
+        "Infrastructure/DocumentGeneration/PurchaseOrderDocument.cs",
+        "Infrastructure/DocumentGeneration/RemissionGuideDocument.cs",
+        "Infrastructure/DocumentGeneration/QuestPdfDocumentGenerator.cs"
+      ],
+      "detalle": "Cada clase implementa IDocument de QuestPDF. NeaDocument y PecosaDocument deben recrear EXACTAMENTE las secciones A-H de NEA.md y PECOSA.md. Incluir tablas de detalle, secciones de firmas con líneas de texto '________________', totales, observaciones. QuestPdfDocumentGenerator implementa IDocumentGeneratorService con métodos: GenerateNeaPdfAsync(int neaId), GeneratePecosaPdfAsync(int pecosaId), GeneratePurchaseOrderPdfAsync(int poId), GenerateRemissionGuidePdfAsync(int guideId). Cada método obtiene los datos desde el servicio correspondiente, construye el documento y retorna byte[]."
+    },
+    {
+      "id": "11.6",
+      "accion": "Crear IDocumentGeneratorService en Core",
+      "archivos": ["Core/Services/IDocumentGeneratorService.cs"],
+      "detalle": "Interface con los 4 métodos de generación de PDFs."
+    },
+    {
+      "id": "11.7",
+      "accion": "Activar endpoints de PDF en los controladores",
+      "detalle": "Inyectar IDocumentGeneratorService en NeaController, PecosaController, PurchaseOrdersController y RemissionGuidesController. GET /{id}/pdf genera el byte[] y retorna File(pdfBytes, 'application/pdf', 'nombre.pdf'). Opcionalmente guardar el PDF en disco y registrar ruta en tabla document_file (id, document_type, document_id, file_path, firmado_registro, firmado_almacen, etc.)."
+    },
+    {
+      "id": "11.8",
+      "accion": "Crear componente NeoXmlViewer en blazor-components",
+      "archivos": [
+        "blazor-components/NeoPlus.UiKit.Web/Components/Inputs/NeoXmlViewer.razor"
+      ],
+      "detalle": "Componente reutilizable que recibe un archivo XML (Stream), lo parsea y muestra el contenido formateado con resaltado de sintaxis. Parámetros: XmlContent (string), FileName (string), MaxHeight (string). Implementar usando un previsualizador de texto con scroll. Agregar documentación en GUIA_COMPONENTES.md."
+    },
+    {
+      "id": "11.9",
+      "accion": "Registrar QuestPDF y DocumentGenerator en Program.cs del backend",
+      "detalle": "dotnet add package QuestPDF. builder.Services.AddScoped<IDocumentGeneratorService, QuestPdfDocumentGenerator>(); Configurar QuestPDF.Settings.License = LicenseType.Community;"
+    },
+    {
+      "id": "11.10",
+      "accion": "Prueba integral de todos los flujos",
+      "detalle": "Ejecutar el ciclo completo desde el frontend: crear requerimiento (con adjunto de imagen) → crear cotizaciones → evaluar cuadro comparativo → aprobar una → crear OC → enviar OC → crear NEA (subir XML de guía, precargar desde OC, registrar novedad) → aprobar NEA (verificar stock aumenta) → crear PECOSA → atender PECOSA (verificar stock disminuye, o manejar reposición) → crear guía de remisión → marcar en tránsito → entregar. Generar PDFs en cada paso y verificar que coinciden con las plantillas."
+    }
+  ],
+  "validaciones": [
+    "Las 34 secciones del frontend cargan datos reales desde el backend.",
+    "Navegación completa de todos los flujos sin datos mock ni errores.",
+    "PDF de NEA generado tiene EXACTAMENTE las secciones A-H de NEA.md.",
+    "PDF de PECOSA generado tiene EXACTAMENTE las secciones A-H de PECOSA.md.",
+    "PDF de OC muestra datos congelados del snapshot.",
+    "NeoXmlViewer muestra XML formateado correctamente al arrastrar un archivo.",
+    "Prueba integral completa exitosa: requerimiento → cotización → OC → NEA → PECOSA → guía, con PDFs en cada paso."
+  ],
+  "entregables": [
+    "Sistema logístico completamente integrado (frontend + backend) con generación de documentos PDF oficiales."
+  ],
+  "referencias": [
+    "NEA.md – plantilla exacta para el PDF de NEA.",
+    "PECOSA.md – plantilla exacta para el PDF de PECOSA.",
+    "GUIA_COMPONENTES.md – documentación de componentes NeoPlus.UiKit.Web."
+  ]
+}

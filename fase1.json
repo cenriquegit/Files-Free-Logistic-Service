@@ -1,0 +1,141 @@
+{
+  "fase": 1,
+  "nombre": "Infraestructura Base del Microservicio",
+  "rol": "Backend .NET Developer",
+  "objetivo_global": "Transformar el esqueleto vacío de logistics-service en una réplica exacta de la arquitectura hexagonal de humanresources-service, con multi‑tenencia, DbContext, middlewares y pipeline de DI completo.",
+  "dependencia": "Fase 0 (análisis) completada.",
+  "tiempo_estimado": "2 días",
+  "prerrequisitos": [
+    "Acceso al código fuente del proyecto.",
+    ".NET 10 SDK instalado.",
+    "PostgreSQL disponible para pruebas de conexión.",
+    "Leer contextAgent.md y el informe de la Fase 0 (Fase-0.md)."
+  ],
+  "reglas_estrictas": [
+    "NO se permite código de plantilla (WeatherForecast, Class1).",
+    "TODOS los nombres de clases, interfaces y métodos deben seguir el patrón de humanresources-service.",
+    "NO usar HasDefaultSchema — cada entidad mapea explícitamente a su esquema mediante ToTable() en ApplicationDbContext.",
+    "La multi‑tenencia se implementa con factory pattern + TenantMiddleware.",
+    "Se debe usar PostgreSQL (Npgsql).",
+    "El proyecto debe compilar sin errores ni warnings relevantes."
+  ],
+  "tareas": [
+    {
+      "id": "1.1",
+      "accion": "Eliminar archivos de plantilla",
+      "archivos": [
+        "LogisticService.API/Controllers/WeatherForecastController.cs",
+        "LogisticService.API/WeatherForecast.cs",
+        "LogisticService.Core/Class1.cs",
+        "LogisticService.Infraestructure/Class1.cs",
+        "LogisticService.Tests/UnitTest1.cs"
+      ],
+      "detalle": "Eliminar manualmente y quitar cualquier referencia en los .csproj si existiera."
+    },
+    {
+      "id": "1.2",
+      "accion": "Configurar archivos .csproj",
+      "archivos": [
+        "LogisticService.API/LogisticService.API.csproj",
+        "LogisticService.Core/LogisticService.Core.csproj",
+        "LogisticService.Infrastructure/LogisticService.Infrastructure.csproj"
+      ],
+      "detalle": "Agregar las mismas referencias que HumanResourcesService. Incluir: Microsoft.EntityFrameworkCore, Npgsql.EntityFrameworkCore.PostgreSQL, Common.Infrastructure, Common.Core."
+    },
+    {
+      "id": "1.3",
+      "accion": "Crear interfaces base en Core/Interfaces/",
+      "archivos": [
+        "Core/Interfaces/IRepository.cs",
+        "Core/Interfaces/IUnitOfWork.cs",
+        "Core/Interfaces/ITenantConnectionResolver.cs",
+        "Core/Interfaces/IApplicationDbContextFactory.cs"
+      ],
+      "detalle": "IRepository<T> genérico con métodos: GetByIdAsync(long), GetAllAsync, FindAsync, AddAsync, UpdateAsync, DeleteAsync(long), ExistsAsync(long), CountAsync. IUnitOfWork con SaveChangesAsync, BeginTransactionAsync, CommitTransactionAsync, RollbackTransactionAsync y propiedades para cada repositorio concreto."
+    },
+    {
+      "id": "1.4",
+      "accion": "Crear configuración de tenants",
+      "archivos": ["Core/Configuration/TenantConfiguration.cs"],
+      "detalle": "Clase simple con propiedad pública Dictionary<string,string> Tenants."
+    },
+    {
+      "id": "1.5",
+      "accion": "Crear constantes de error",
+      "archivos": ["Core/Constants/ErrorCodes.cs"],
+      "detalle": "Clase estática con al menos 25 códigos de error (REQUISITION_NOT_FOUND, SUPPLIER_NOT_FOUND, STOCK_INSUFFICIENT, etc.)."
+    },
+    {
+      "id": "1.6",
+      "accion": "Crear excepciones personalizadas",
+      "archivos": [
+        "Core/Exceptions/ApiException.cs",
+        "Core/Exceptions/NotFoundException.cs",
+        "Core/Exceptions/ValidationException.cs",
+        "Core/Exceptions/ConflictException.cs",
+        "Core/Exceptions/BusinessException.cs"
+      ],
+      "detalle": "ApiException como clase base con propiedades ErrorCode (string) y StatusCode (int). Las demás derivan y fijan StatusCode (404, 400, 409, 422 respectivamente)."
+    },
+    {
+      "id": "1.7",
+      "accion": "Crear ApplicationDbContext",
+      "archivos": ["Infrastructure/Data/ApplicationDbContext.cs"],
+      "detalle": "Hereda de DbContext. Constructor que recibe DbContextOptions. En OnModelCreating usar ToTable() explícito para cada entidad con su esquema real (logistics, wms, sourcing, procurement). NO usar HasDefaultSchema."
+    },
+    {
+      "id": "1.8",
+      "accion": "Implementar resolvers de tenencia",
+      "archivos": [
+        "Infrastructure/Services/TenantConnectionResolver.cs",
+        "Infrastructure/Services/ApplicationDbContextFactory.cs"
+      ],
+      "detalle": "TenantConnectionResolver: inyecta IHttpContextAccessor y TenantConfiguration. Lee 'TenantToken' de HttpContext.Items y busca la cadena de conexión. ApplicationDbContextFactory: crea DbContext usando la cadena resuelta con UseNpgsql."
+    },
+    {
+      "id": "1.9",
+      "accion": "Implementar repositorio genérico y UnitOfWork",
+      "archivos": [
+        "Infrastructure/Repositories/BaseRepository.cs",
+        "Infrastructure/Repositories/UnitOfWork.cs"
+      ],
+      "detalle": "BaseRepository implementa IRepository con EF Core. DeleteAsync hace soft delete si la entidad tiene propiedades Status o StatusCode de tipo string (asigna 'INACTIVE'). UnitOfWork inicializa repositorios como propiedades y expone métodos de transacción."
+    },
+    {
+      "id": "1.10",
+      "accion": "Crear middlewares",
+      "archivos": [
+        "API/Middleware/TenantMiddleware.cs",
+        "API/Middleware/ExceptionHandlingMiddleware.cs"
+      ],
+      "detalle": "TenantMiddleware: extrae header X-Tenant-Token, lo guarda en HttpContext.Items['TenantToken']; si falta retorna 400. ExceptionHandlingMiddleware: captura ApiException y derivadas, retorna JSON con errorCode, statusCode y message; otras excepciones retornan 500 y loguean el stack trace."
+    },
+    {
+      "id": "1.11",
+      "accion": "Configurar Program.cs",
+      "archivos": ["API/Program.cs"],
+      "detalle": "Cargar appsettings.Local.json y /app/config/tenants.json. Registrar: Controllers, OpenApi (con RemoveSecuritySchemesTransformer), CORS (AllowAnyOrigin), HttpContextAccessor, TenantConfiguration, resolvers de tenant, DbContext con factory, repositorios genéricos, UnitOfWork. Pipeline: RequestIdMiddleware (Common.Infrastructure), ExceptionHandlingMiddleware, CORS, TenantMiddleware, MapControllers."
+    },
+    {
+      "id": "1.12",
+      "accion": "Crear/actualizar archivos de configuración",
+      "archivos": [
+        "API/appsettings.Local.json",
+        "API/appsettings.json"
+      ],
+      "detalle": "appsettings.json: sección Tenants con al menos un tenant de ejemplo; sección Logging; IdentityService:BaseUrl. appsettings.Local.json vacío al inicio."
+    }
+  ],
+  "validaciones": [
+    "dotnet build -> 0 errores.",
+    "dotnet run -> Swagger accesible en /openapi o /scalar.",
+    "GET sin X-Tenant-Token -> 400.",
+    "GET con X-Tenant-Token: tenant-dev -> 200.",
+    "GET con tenant inválido -> 401."
+  ],
+  "entregables": [
+    "Solución compilable sin código de plantilla.",
+    "Tenencia multi‑tenant funcional.",
+    "Pipeline de middleware completo."
+  ]
+}

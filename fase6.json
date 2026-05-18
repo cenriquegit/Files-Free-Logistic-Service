@@ -1,0 +1,102 @@
+{
+  "fase": 6,
+  "nombre": "Recepción y NEA (Nota de Entrada al Almacén)",
+  "rol": "Backend .NET Developer",
+  "objetivo_global": "Implementar la Nota de Entrada al Almacén con parseo de XML de guía del proveedor, precarga desde Orden de Compra (vía inbound_shipment), control de cantidades (ordered/shipped/received/accepted/rejected), y actualización de stock (INBOUND_RECEIPT) en transacción atómica al aprobar.",
+  "dependencia": "Fase 5 (OC) y Fase 2 (almacenes, productos).",
+  "tiempo_estimado": "3 días",
+  "prerrequisitos": [
+    "Fase 5 funcional.",
+    "Leer NEA.md para entender el formato oficial (secciones A-H).",
+    "Conocer estructura de tablas en Logistica-db.md (v2).",
+    "Tener acceso a la librería de componentes NeoPlus.UiKit.Web (para el drag & drop de XML en frontend)."
+  ],
+  "reglas_estrictas": [
+    "La NEA debe tener todos los campos relevantes de las secciones A-H de NEA.md.",
+    "El XML de guía del proveedor se parsea para autocompletar campos (número de guía, fecha, líneas de bienes).",
+    "La NEA se vincula directamente a receiving.inbound_shipment (FK única), que a su vez referencia procurement.purchase_order. No tiene supplier_id ni purchase_order_id directos.",
+    "Al aprobar la NEA, se debe incrementar el stock y registrar movimientos de kardex en una sola transacción atómica.",
+    "Si la OC asociada es de tipo SERVICIO, no se puede crear una NEA para ella (validar en servicio)."
+  ],
+  "tareas": [
+    {
+      "id": "6.1",
+      "accion": "Crear entidad Nea",
+      "archivos": ["Core/Models/Nea.cs"],
+      "detalle": "Mapear receiving.nea. Columnas: id, organization_id, inbound_shipment_id (FK única a receiving.inbound_shipment), warehouse_id, nea_code (formato NEA-{año}-{seq}), inspection_date, status_code (default 'DRAFT'), inspected_by, approved_by, approved_at, notes, created_by, created_at, updated_at. SIN supplier_id ni purchase_order_id directos. Modelos InboundShipment/InboundShipmentDetail creados en fase de auditoría — pendiente service que los use para precarga real."
+    },
+    {
+      "id": "6.2",
+      "accion": "Crear entidad NeaLine",
+      "archivos": ["Core/Models/NeaLine.cs"],
+      "detalle": "Mapear receiving.nea_detail. Columnas: id, nea_id (FK), inbound_shipment_detail_id (FK), line_number, product_id (nullable), description, ordered_quantity, shipped_quantity, received_quantity, accepted_quantity, rejected_quantity, uom_id, observations, created_at, updated_at. SIN novelty ni accounting fields."
+    },
+    {
+      "id": "6.3",
+      "accion": "Actualizar DbContext y UnitOfWork",
+      "archivos": [
+        "Infrastructure/Data/ApplicationDbContext.cs",
+        "Core/Interfaces/IUnitOfWork.cs",
+        "Infrastructure/Repositories/UnitOfWork.cs"
+      ],
+      "detalle": "Agregar DbSet<Nea> Neas, DbSet<NeaLine> NeaLines. Exponer IRepository<Nea> e IRepository<NeaLine> en IUnitOfWork."
+    },
+    {
+      "id": "6.4",
+      "accion": "Crear IXmlParserService para parseo de guía XML del proveedor",
+      "archivos": [
+        "Core/Services/IXmlParserService.cs",
+        "Infrastructure/XmlParsing/SupplierGuideXmlParser.cs"
+      ],
+      "detalle": "Interface: Task<SupplierGuideParseResult> ParseSupplierGuideXmlAsync(Stream xmlStream).\nSupplierGuideParseResult contiene: supplierGuideNumber (string), issuanceDate (DateOnly), supplierName (string), supplierRuc (string), lines (List<SupplierGuideLineParseResult> con: productCode, description, quantity, unit).\nImplementación: usar System.Xml.Linq o XmlSerializer. Validar estructura mínima (namespace, nodos esperados). Si el XML no es válido, lanzar ValidationException con código 'INVALID_XML'."
+    },
+    {
+      "id": "6.5",
+      "accion": "Crear INeaService e implementación",
+      "archivos": [
+        "Core/Services/INeaService.cs",
+        "Infrastructure/Services/NeaService.cs"
+      ],
+      "detalle": "Métodos (todos con long):\n- GetPrefillDataAsync(long purchaseOrderId): valida que la OC exista y no sea tipo SERVICES. Retorna datos básicos de proveedor y moneda.\n- CreateAsync(Nea nea, List<NeaLine> lines): generar código NEA-{año}-{seq}. Estado inicial DRAFT.\n- GetByIdAsync(long id): incluir líneas.\n- GetAllAsync(NeaFilter filter): filtros por warehouse, status, fechas.\n- ApproveAsync(long id): validar que esté en DRAFT o INSPECTED. Validar que al menos una línea tenga received_quantity > 0. En transacción: para cada línea, crear/actualizar InventoryStock, insertar InventoryMovement (tipo INBOUND_RECEIPT). Cambiar estado a APPROVED.\n- CancelAsync(long id, string reason): cambiar a CANCELED si no está APPROVED."
+    },
+    {
+      "id": "6.6",
+      "accion": "Crear DTOs de API",
+      "archivos": [
+        "API/DTOs/Requests/CreateNeaRequest.cs",
+        "API/DTOs/Requests/NeaFilterRequest.cs",
+        "API/DTOs/Responses/NeaResponse.cs",
+        "API/DTOs/Responses/NeaLineResponse.cs",
+        "API/DTOs/Responses/SupplierGuideParseResult.cs"
+      ],
+      "detalle": "CreateNeaRequest: OrganizationId, InboundShipmentId, WarehouseId, InspectionDate, Notes, CreatedBy, Lines (List<NeaLineRequest> con InboundShipmentDetailId, ProductId, Description, OrderedQuantity, ShippedQuantity, ReceivedQuantity, AcceptedQuantity, RejectedQuantity, UomId, Observations). NeaFilterRequest: WarehouseId, Status, StartDate, EndDate, Page, PageSize. Respuestas: incluir todos los campos de la entidad."
+    },
+    {
+      "id": "6.7",
+      "accion": "Crear NeaController",
+      "archivos": ["API/Controllers/NeaController.cs"],
+      "detalle": "Endpoints:\n- POST /api/v1/logistics/nea/parse-supplier-guide (multipart/form-data, recibe archivo XML, retorna SupplierGuideParseResult)\n- GET /api/v1/logistics/nea/prefill?purchaseOrderId={id}\n- POST /api/v1/logistics/nea (crear NEA)\n- GET /api/v1/logistics/nea?warehouseId=&status=&startDate=&endDate=&page=&pageSize=\n- GET /api/v1/logistics/nea/{id} (incluye líneas)\n- PATCH /api/v1/logistics/nea/{id}/approve\n- PATCH /api/v1/logistics/nea/{id}/cancel (body: { reason })\n- GET /api/v1/logistics/nea/{id}/pdf (mock en esta fase)"
+    },
+    {
+      "id": "6.8",
+      "accion": "Registrar servicios en Program.cs",
+      "detalle": "builder.Services.AddScoped<INeaService, NeaService>(); builder.Services.AddScoped<IXmlParserService, SupplierGuideXmlParser>();"
+    }
+  ],
+  "validaciones": [
+    "POST /parse-supplier-guide con XML válido -> 200 con JSON parseado.",
+    "POST /parse-supplier-guide con XML inválido -> 400 'INVALID_XML'.",
+    "GET /prefill?purchaseOrderId=5 -> retorna supplier y datos básicos desde OC.",
+    "GET /prefill con OC tipo SERVICES -> 422.",
+    "POST /nea con datos completos -> 201 con código NEA autogenerado.",
+    "PATCH /nea/{id}/approve -> stock aumenta, movimientos de kardex creados, estado APPROVED.",
+    "PATCH /nea/{id}/cancel ya aprobada (stock afectado) -> 422."
+  ],
+  "entregables": [
+    "NEA funcional con parseo de XML, precarga desde OC (vía inbound_shipment), control de cantidades y actualización de stock transaccional."
+  ],
+  "referencias": [
+    "NEA.md – formato completo de la Nota de Entrada al Almacén.",
+    "Logistica-db.md (v2) – estructura de tablas base y externas."
+  ]
+}

@@ -1,0 +1,73 @@
+{
+  "fase": 7,
+  "nombre": "Stock y Movimientos (Kardex)",
+  "rol": "Backend .NET Developer",
+  "objetivo_global": "Implementar la consulta de stock con filtros por almacén y producto, el historial de movimientos (Kardex) y las alertas de stock bajo.",
+  "dependencia": "Fase 6 (la NEA ya actualiza el stock al aprobarse).",
+  "tiempo_estimado": "1.5 días",
+  "prerrequisitos": [
+    "Fase 6 funcional (stock ya se crea e incrementa desde NEA).",
+    "Modelos InventoryStock (ims.inventory_stock), InventoryMovement (ims.inventory_movement) e InventoryMovementDetail (ims.inventory_movement_detail) ya creados en Fase 6."
+  ],
+  "reglas_estrictas": [
+    "El stock se consulta por organización, almacén y producto.",
+    "El historial de movimientos usa ims.inventory_movement_detail para tracking por producto.",
+    "La tabla ims.inventory_stock tiene quantity_on_hand, quantity_reserved, quantity_available (no row_version).",
+    "La tabla ims.inventory_movement usa movement_type_code con catálogo: INBOUND_RECEIPT, OUTBOUND_ISSUE, ADJUSTMENT_IN, ADJUSTMENT_OUT.",
+    "Las alertas de stock bajo se basan en quantity_on_hand < threshold."
+  ],
+  "tareas": [
+    {
+      "id": "7.1",
+      "accion": "Verificar modelos existentes (creados en Fase 6)",
+      "archivos": [
+        "Core/Models/InventoryStock.cs",
+        "Core/Models/InventoryMovement.cs",
+        "Core/Models/InventoryMovementDetail.cs"
+      ],
+      "detalle": "Modelos ya creados en Fase 6. InventoryStock mapea ims.inventory_stock (columnas: id, organization_id, warehouse_id, warehouse_location_id, product_id, lot_code, serial_number, expiration_date, quantity_on_hand, quantity_reserved, quantity_available, average_unit_cost, total_inventory_cost, last_movement_at, created_at, updated_at). InventoryMovement mapea ims.inventory_movement (movement_code, movement_type_code, reference_document_type, reference_document_id, status_code). InventoryMovementDetail mapea ims.inventory_movement_detail (product_id, quantity, unit_cost, total_cost)."
+    },
+    {
+      "id": "7.2",
+      "accion": "Crear IStockService e implementación",
+      "archivos": [
+        "Core/Services/IStockService.cs",
+        "Infrastructure/Services/StockService.cs"
+      ],
+      "detalle": "Métodos (todos con long):\n- GetStockAsync(long? warehouseId, long? productId, int page, int pageSize): consulta paginada con filtros sobre ims.inventory_stock. Incluir nombre del almacén (cargado desde wms.warehouse).\n- GetMovementsAsync(long stockId, int page, int pageSize): historial de movimientos para un producto, consultando ims.inventory_movement_detail filtrado por product_id, con join a ims.inventory_movement para datos del documento origen.\n- GetLowStockAlertsAsync(decimal? threshold): productos con quantity_on_hand < threshold (por defecto 0)."
+    },
+    {
+      "id": "7.3",
+      "accion": "Crear DTOs de API",
+      "archivos": [
+        "API/DTOs/Responses/StockResponse.cs"
+      ],
+      "detalle": "StockResponse: id, warehouseId, warehouseName (nullable), productId, productName (nullable), quantityOnHand, quantityReserved, quantityAvailable. StockMovementResponse: documentType, documentId, productId, quantity, movementTypeCode, createdAt. StockAlertResponse: warehouseId, warehouseName, productId, productName, quantityOnHand, threshold."
+    },
+    {
+      "id": "7.4",
+      "accion": "Crear StockController",
+      "archivos": ["API/Controllers/StockController.cs"],
+      "detalle": "Endpoints:\n- GET /api/v1/logistics/stock?warehouseId=&productId=&page=&pageSize=\n- GET /api/v1/logistics/stock/{stockId}/movements?page=&pageSize=\n- GET /api/v1/logistics/stock/alerts?threshold="
+    },
+    {
+      "id": "7.5",
+      "accion": "Registrar servicios en Program.cs",
+      "detalle": "builder.Services.AddScoped<IStockService, StockService>();"
+    }
+  ],
+  "validaciones": [
+    "GET /stock -> lista de existencias con datos reales (si hay NEA aprobadas).",
+    "GET /stock/{stockId}/movements -> historial consistente con NEA/PECOSA.",
+    "GET /stock/alerts?threshold=10 -> productos con quantity_on_hand < 10.",
+    "Si no hay datos todavía, GET /stock retorna lista vacía."
+  ],
+  "entregables": [
+    "Consulta de stock funcional.",
+    "Historial de movimientos de kardex operativo.",
+    "Alertas de stock bajo funcionales."
+  ],
+  "referencias": [
+    "Logistica-db.md (v2) – tablas ims.inventory_stock, ims.inventory_movement, ims.inventory_movement_detail."
+  ]
+}

@@ -1,0 +1,101 @@
+{
+  "fase": 3,
+  "nombre": "Requerimientos",
+  "rol": "Backend .NET Developer",
+  "objetivo_global": "Implementar el flujo completo de requerimientos (Purchase Request): creación con líneas de texto libre, envío a logística, cambio de estados, y adjuntos opcionales (imágenes de referencia).",
+  "dependencia": "Fase 2 completada.",
+  "tiempo_estimado": "2 días",
+  "prerrequisitos": [
+    "Fase 2 funcional (Supplier, Warehouse, ProductProxy).",
+    "Conocer la estructura de tablas en Logistica-db.md (v2).",
+    "Tener claro el flujo de negocio explicado en contextAgent.md."
+  ],
+  "reglas_estrictas": [
+    "La tabla requisition_detail almacena description como texto libre (columna description). product_id es nullable.",
+    "El código se genera automáticamente con formato REQ-{año}-{secuencia}, único por organización.",
+    "No se puede cancelar un requerimiento que ya tenga cotizaciones aprobadas.",
+    "La fecha esperada (needed_by_date) no puede ser anterior a la fecha actual.",
+    "El campo 'department_id' debe existir en master_data.department.",
+    "Se deben permitir archivos adjuntos (imágenes) en el requerimiento."
+  ],
+  "tareas": [
+    {
+      "id": "3.1",
+      "accion": "Crear entidad Requisition",
+      "archivos": ["Core/Models/Requisition.cs"],
+      "detalle": "Mapear sourcing.requisition. Columnas: id (PK, autogenerado), organization_id, requisition_code, department_id, needed_by_date, status_code (default 'DRAFT'), cost_center_id, requester_worker_id, delivery_location_id, priority_code (default 'NORMAL'), justification, created_by, created_at, updated_at. Incluir navegación: List<RequisitionDetail> Details."
+    },
+    {
+      "id": "3.2",
+      "accion": "Crear entidad RequisitionDetail",
+      "archivos": ["Core/Models/RequisitionDetail.cs"],
+      "detalle": "Mapear sourcing.requisition_detail. Columnas: id (PK), requisition_id (FK), line_number, product_id (nullable), description (texto libre, requerido), quantity (decimal > 0), unit_of_measure_id, status_code (default 'DRAFT'), created_by, created_at, updated_at."
+    },
+    {
+      "id": "3.3",
+      "accion": "Agregar DbSets en ApplicationDbContext y actualizar UnitOfWork",
+      "archivos": [
+        "Infrastructure/Data/ApplicationDbContext.cs",
+        "Core/Interfaces/IUnitOfWork.cs",
+        "Infrastructure/Repositories/UnitOfWork.cs"
+      ],
+      "detalle": "Agregar DbSet<Requisition> Requisitions y DbSet<RequisitionDetail> RequisitionDetails. Exponer IRepository<Requisition> Requisitions e IRepository<RequisitionDetail> RequisitionDetails en IUnitOfWork e implementar en UnitOfWork."
+    },
+    {
+      "id": "3.4",
+      "accion": "Crear IRequisitionService e implementación",
+      "archivos": [
+        "Core/Services/IRequisitionService.cs",
+        "Infrastructure/Services/RequisitionService.cs"
+      ],
+      "detalle": "Métodos:\n- CreateAsync(CreateRequisitionRequest request): validar que haya al menos 1 línea, validar needed_by_date >= hoy, generar código REQ-{año}-{secuencia} con secuencia única por organización (usar consulta o secuencia de BD). Insertar cabecera + líneas. Retornar RequisitionResponse.\n- GetByIdAsync(int id): incluir detalles.\n- GetAllAsync(RequisitionFilter filter): filtros por status, department_id, fechas, paginado.\n- UpdateStatusAsync(long id, string newStatus): validar transiciones permitidas (DRAFT -> SUBMITTED; SUBMITTED -> IN_PROGRESS; IN_PROGRESS -> COMPLETED; DRAFT/SUBMITTED/IN_PROGRESS -> CANCELED). Si se cancela, verificar que no existan cotizaciones aprobadas (consultar tabla quotation).\n- AddAttachmentAsync(int requisitionId, IFormFile file): guardar archivo en disco, crear registro en tabla requisition_attachment."
+    },
+    {
+      "id": "3.5",
+      "accion": "Crear tabla requisition_attachment y su entidad",
+      "archivos": ["Core/Models/RequisitionAttachment.cs"],
+      "detalle": "Crear migración para la tabla sourcing.requisition_attachment. Columnas: id (PK), requisition_id (FK), storage_key, file_name, mime_type, uploaded_by (nullable), uploaded_at (NOT NULL)."
+    },
+    {
+      "id": "3.6",
+      "accion": "Crear DTOs de API",
+      "archivos": [
+        "API/DTOs/Requests/CreateRequisitionRequest.cs",
+        "API/DTOs/Requests/UpdateRequisitionStatusRequest.cs",
+        "API/DTOs/Requests/RequisitionFilterRequest.cs",
+        "API/DTOs/Responses/RequisitionResponse.cs",
+        "API/DTOs/Responses/RequisitionDetailResponse.cs"
+      ],
+      "detalle": "CreateRequisitionRequest: OrganizationId, DepartmentId, DeliveryLocationId (required), PriorityCode (default 'NORMAL'), Justification, NeededByDate, CostCenterId (required), RequesterWorkerId (required), Lines (List<RequisitionLineRequest> con Description (string, required, max 300), Quantity (decimal, > 0), ProductId (nullable), UnitOfMeasureId (required)). UpdateRequisitionStatusRequest: Status (string, required, allowed values). Respuestas: incluir detalles y adjuntos con nuevos campos."
+    },
+    {
+      "id": "3.7",
+      "accion": "Crear PurchaseRequestsController",
+      "archivos": ["API/Controllers/PurchaseRequestsController.cs"],
+      "detalle": "Endpoints:\n- POST /api/v1/logistics/purchase-requests: crear requerimiento con líneas.\n- GET /api/v1/logistics/purchase-requests: listar con query params (status, departmentId, startDate, endDate, page, pageSize).\n- GET /api/v1/logistics/purchase-requests/{id}: obtener con detalles y adjuntos.\n- PATCH /api/v1/logistics/purchase-requests/{id}/status: body con { status }.\n- POST /api/v1/logistics/purchase-requests/{id}/attachments: multipart/form-data (archivo).\n- GET /api/v1/logistics/purchase-requests/{id}/attachments/{attachmentId}/download: descargar archivo."
+    },
+    {
+      "id": "3.8",
+      "accion": "Registrar servicios en Program.cs",
+      "detalle": "builder.Services.AddScoped<IRequisitionService, RequisitionService>();"
+    }
+  ],
+  "validaciones": [
+    "POST con 0 líneas -> 400 ValidationException.",
+    "POST con datos válidos -> 201 y código autogenerado REQ-2026-XXXX.",
+    "GET con filtro por status y fechas -> resultados paginados correctos.",
+    "PATCH status de DRAFT a SUBMITTED -> 204.",
+    "Intentar CANCELED con cotización aprobada -> 422 BusinessException.",
+    "POST adjunto de imagen -> 201 y archivo guardado en disco con ruta en BD.",
+    "GET descarga de adjunto -> 200 y archivo descargable."
+  ],
+  "entregables": [
+    "CRUD de requerimientos completamente funcional con estados, validaciones y adjuntos."
+  ],
+  "modelos_adicionales": [
+    "RequisitionDetailAttachment.cs – archivos adjuntos a nivel de línea de requerimiento (sourcing.requisition_detail_attachment)."
+  ],
+  "referencias": [
+    "Logistica-db.md (v2) para estructura de requisition, requisition_detail y requisition_attachment."
+  ]
+}

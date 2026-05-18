@@ -1,0 +1,87 @@
+{
+  "fase": 9,
+  "nombre": "Guía de Remisión (Delivery Receipt)",
+  "rol": "Backend .NET Developer",
+  "objetivo_global": "Implementar la guía de remisión para traslado externo de bienes desde una PECOSA (relación 1:1), con transiciones de estado DRAFT → IN_TRANSIT → DELIVERED.",
+  "dependencia": "Fase 8 (PECOSA funcional).",
+  "tiempo_estimado": "2 días",
+  "prerrequisitos": [
+    "Fase 8 funcional (PECOSA creada).",
+    "Conocer las tablas dispatch.delivery_receipt y dispatch.delivery_receipt_detail en Logistica-db.md (v2)."
+  ],
+  "reglas_estrictas": [
+    "La tabla real es dispatch.delivery_receipt (no logistics.remission_guide).",
+    "La guía se vincula 1:1 con PECOSA via pecosa_id (FK UNIQUE). NO soporta origen OC directo.",
+    "No tiene serie+numero separados — usa receipt_code único (formato GR-{año}-{seq}).",
+    "No tiene punto_partida_id FK a warehouse — usa origin_address (TEXT) con dirección textual.",
+    "Los datos de transporte son texto libre: carrier_name, driver_name, driver_document, vehicle_plate. No hay transportista_id FK.",
+    "Los estados en BD son: DRAFT, IN_TRANSIT, DELIVERED, CANCELED (códigos en inglés, no EMITIDA).",
+    "No existe campo source_xml, total_peso, motivo_traslado, destinatario, ni tipo_traslado en la BD real."
+  ],
+  "tareas": [
+    {
+      "id": "9.1",
+      "accion": "Crear entidad DeliveryReceipt",
+      "archivos": ["Core/Models/DeliveryReceipt.cs"],
+      "detalle": "Mapear dispatch.delivery_receipt. Columnas: id, organization_id, pecosa_id (FK+UNIQUE), receipt_code (GR-{año}-{seq}), origin_address, destination_address, carrier_name (nullable), vehicle_plate (nullable), driver_name (nullable), driver_document (nullable), transport_date (nullable), status_code (default 'DRAFT'), notes, created_by, created_at, updated_at. Navigation: List<DeliveryReceiptLine> Lines."
+    },
+    {
+      "id": "9.2",
+      "accion": "Crear entidad DeliveryReceiptLine",
+      "archivos": ["Core/Models/DeliveryReceiptLine.cs"],
+      "detalle": "Mapear dispatch.delivery_receipt_detail. Columnas: id, delivery_receipt_id, pecosa_detail_id, line_number, product_id, uom_id, quantity, package_count (default 1), package_description (nullable), notes, created_at, updated_at."
+    },
+    {
+      "id": "9.3",
+      "accion": "Actualizar DbContext y UnitOfWork",
+      "archivos": [
+        "Infrastructure/Data/ApplicationDbContext.cs",
+        "Core/Interfaces/IUnitOfWork.cs",
+        "Infrastructure/Repositories/UnitOfWork.cs"
+      ],
+      "detalle": "Agregar DbSet<DeliveryReceipt> DeliveryReceipts y DbSet<DeliveryReceiptLine> DeliveryReceiptLines. Exponer repositorios en IUnitOfWork."
+    },
+    {
+      "id": "9.4",
+      "accion": "Crear IDeliveryReceiptService e implementación",
+      "archivos": [
+        "Core/Services/IDeliveryReceiptService.cs",
+        "Infrastructure/Services/DeliveryReceiptService.cs"
+      ],
+      "detalle": "Métodos (todos con long):\n- CreateAsync(DeliveryReceipt receipt, List<DeliveryReceiptLine> lines): validar PECOSA existe. Generar código GR-{año}-{seq}. Estado inicial DRAFT.\n- GetByIdAsync(long id): incluir líneas.\n- TransitAsync(long id): DRAFT -> IN_TRANSIT.\n- DeliverAsync(long id): IN_TRANSIT -> DELIVERED.\n- CancelAsync(long id, string reason): CANCELED si no está DELIVERED."
+    },
+    {
+      "id": "9.5",
+      "accion": "Crear DTOs de API",
+      "archivos": [
+        "API/DTOs/Requests/CreateDeliveryReceiptRequest.cs",
+        "API/DTOs/Responses/DeliveryReceiptResponse.cs"
+      ],
+      "detalle": "CreateDeliveryReceiptRequest: OrganizationId, PecosaId, OriginAddress, DestinationAddress, CarrierName (nullable), VehiclePlate (nullable), DriverName (nullable), DriverDocument (nullable), TransportDate (nullable), Notes, CreatedBy, Lines (List<DeliveryReceiptLineRequest> con PecosaDetailId, ProductId, UomId, Quantity, PackageCount (default 1), PackageDescription, Notes). DeliveryReceiptResponse: todos los campos del modelo + líneas."
+    },
+    {
+      "id": "9.6",
+      "accion": "Crear DeliveryReceiptsController",
+      "archivos": ["API/Controllers/DeliveryReceiptsController.cs"],
+      "detalle": "Endpoints:\n- POST /api/v1/logistics/delivery-receipts\n- GET /api/v1/logistics/delivery-receipts/{id}\n- PATCH /api/v1/logistics/delivery-receipts/{id}/transit\n- PATCH /api/v1/logistics/delivery-receipts/{id}/deliver\n- PATCH /api/v1/logistics/delivery-receipts/{id}/cancel (body: { reason })\n- GET /api/v1/logistics/delivery-receipts/{id}/pdf (mock)"
+    },
+    {
+      "id": "9.7",
+      "accion": "Registrar servicios en Program.cs",
+      "detalle": "builder.Services.AddScoped<IDeliveryReceiptService, DeliveryReceiptService>();"
+    }
+  ],
+  "validaciones": [
+    "POST con PECOSA existente -> 201 con código GR autogenerado.",
+    "PATCH /transit -> DRAFT a IN_TRANSIT.",
+    "PATCH /deliver -> IN_TRANSIT a DELIVERED.",
+    "Intentar entregar guía no en tránsito -> 422.",
+    "Intentar cancelar guía entregada -> 422."
+  ],
+  "entregables": [
+    "Guía de remisión funcional 1:1 con PECOSA, con transiciones de estado."
+  ],
+  "referencias": [
+    "Logistica-db.md (v2) – tablas dispatch.delivery_receipt y dispatch.delivery_receipt_detail."
+  ]
+}

@@ -1,0 +1,96 @@
+{
+  "fase": 5,
+  "nombre": "Órdenes de Compra",
+  "rol": "Backend .NET Developer",
+  "objetivo_global": "Implementar la generación de OC a partir de UNA cotización aprobada (relación 1:1), con snapshot congelado, penalización opcional, diferenciación bien/servicio y envío al proveedor.",
+  "dependencia": "Fase 4 completada.",
+  "tiempo_estimado": "2.5 días",
+  "prerrequisitos": [
+    "Fase 4 funcional.",
+    "Conocer la tabla procurement.purchase_order en Logistica-db.md (v2) y reglas de negocio en contextAgent.md."
+  ],
+  "reglas_estrictas": [
+    "Solo se puede crear OC desde una cotización en estado APPROVED.",
+    "La OC tiene purchase_order_type_code: 'GOODS' (bienes) o 'SERVICES' (servicio).",
+    "Los estados de OC en BD son: DRAFT, APPROVED, SENT, PARTIALLY_RECEIVED, RECEIVED, CANCELED, CLOSED (códigos en inglés).",
+    "Si es SERVICES, NO se podrá asociar a NEA, PECOSA ni Guía (validar en fases posteriores).",
+    "Al enviar la OC, se debe llamar a notification-service (o mockearlo) y cambiar estado a SENT."
+  ],
+  "tareas": [
+    {
+      "id": "5.1",
+      "accion": "Crear entidad PurchaseOrder",
+      "archivos": ["Core/Models/PurchaseOrder.cs"],
+      "detalle": "Mapear procurement.purchase_order. Columnas: id (PK), organization_id, purchase_order_code (varchar(50), único), purchase_order_type_code (FK a procurement.purchase_order_type), supplier_id (FK a logistics.supplier), currency_id (FK a master_data.currency), exchange_rate (nullable), issue_date (DateOnly, NOT NULL), expected_delivery_date (nullable), payment_terms, delivery_terms, notes, status_code (default 'DRAFT'), subtotal_amount, tax_amount, total_amount, approved_by (nullable), approved_at (nullable), created_by (BIGINT NOT NULL), created_at, updated_at. SIN snapshot_data ni quotation_id. Modelos creados: PurchaseOrderDetail + SourcingAward."
+    },
+    {
+      "id": "5.2",
+      "accion": "Actualizar DbContext y UnitOfWork",
+      "archivos": [
+        "Infrastructure/Data/ApplicationDbContext.cs",
+        "Core/Interfaces/IUnitOfWork.cs",
+        "Infrastructure/Repositories/UnitOfWork.cs"
+      ],
+      "detalle": "Agregar DbSet<PurchaseOrder> PurchaseOrders. Exponer IRepository<PurchaseOrder> en IUnitOfWork."
+    },
+    {
+      "id": "5.3",
+      "accion": "Crear IPurchaseOrderService e implementación",
+      "archivos": [
+        "Core/Services/IPurchaseOrderService.cs",
+        "Infrastructure/Services/PurchaseOrderService.cs"
+      ],
+      "detalle": "Métodos (todos con long):\n- CreateAsync(PurchaseOrder po, long quotationId): validar cotización APPROVED. Generar código OC-{año}-{seq}. Status inicial 'DRAFT'. SIN snapshot JSONB.\n- EmitAsync(long id): cambiar de DRAFT a APPROVED.\n- SendAsync(long id, string toEmail): cambiar de APPROVED a SENT. PDF mock + notification.\n- CancelAsync(long id, string reason): cambiar a CANCELED si no está RECEIVED/CLOSED/CANCELED.\n- GetByIdAsync, GetAllAsync (con filtros).\n- Modelos creados: PurchaseOrderDetail.cs + SourcingAward.cs (pendiente service que los use en creación de OC)."
+    },
+    {
+      "id": "5.4",
+      "accion": "Crear cliente de notification-service (o mock)",
+      "archivos": [
+        "Core/Interfaces/INotificationClient.cs",
+        "Infrastructure/Services/NotificationClient.cs"
+      ],
+      "detalle": "Interface: Task SendPurchaseOrderEmailAsync(string toEmail, byte[] pdfAttachment). Implementación con HttpClient (registrar con AddHttpClient). Si notification-service no está disponible, crear un mock que solo loguee la acción."
+    },
+    {
+      "id": "5.5",
+      "accion": "Agregar validación de tipo SERVICIO para fases posteriores",
+      "detalle": "Asegurar que en el servicio exista un método o validación que impida asociar NEA, PECOSA o Guía a una OC con purchase_order_type_code = 'SERVICES'. Esto se usará en las fases 6, 8 y 9."
+    },
+    {
+      "id": "5.6",
+      "accion": "Crear DTOs de API",
+      "archivos": [
+        "API/DTOs/Requests/CreatePurchaseOrderRequest.cs",
+        "API/DTOs/Requests/SendPurchaseOrderRequest.cs",
+        "API/DTOs/Responses/PurchaseOrderResponse.cs"
+      ],
+      "detalle": "CreatePurchaseOrderRequest: OrganizationId, SupplierId, QuotationId (required, se pasa como parámetro separado al service), CurrencyId, ExchangeRate, PurchaseOrderTypeCode (default 'GOODS'), ExpectedDeliveryDate, PaymentTerms, DeliveryTerms, Notes, CreatedBy. SendPurchaseOrderRequest: ToEmail. PurchaseOrderResponse: incluye todos los campos del modelo sin snapshot."
+    },
+    {
+      "id": "5.7",
+      "accion": "Crear PurchaseOrdersController",
+      "archivos": ["API/Controllers/PurchaseOrdersController.cs"],
+      "detalle": "Endpoints:\n- POST /api/v1/logistics/purchase-orders (body: { quotationId })\n- GET /api/v1/logistics/purchase-orders?status=&supplierId=&startDate=&endDate=&page=&pageSize=\n- GET /api/v1/logistics/purchase-orders/{id}\n- PATCH /api/v1/logistics/purchase-orders/{id}/emit\n- PATCH /api/v1/logistics/purchase-orders/{id}/send (body: { toEmail })\n- PATCH /api/v1/logistics/purchase-orders/{id}/cancel (body: { reason })\n- GET /api/v1/logistics/purchase-orders/{id}/pdf (mock por ahora)"
+    },
+    {
+      "id": "5.8",
+      "accion": "Registrar servicios en Program.cs",
+      "detalle": "AddScoped<IPurchaseOrderService, PurchaseOrderService>(); AddHttpClient<INotificationClient, NotificationClient>();"
+    }
+  ],
+  "validaciones": [
+    "Crear OC desde cotización no APPROVED -> 422.",
+    "Crear OC desde cotización aprobada -> 201.",
+    "Emitir OC -> estado APPROVED.",
+    "Enviar OC -> estado SENT, se llama a notification-service.",
+    "Cancelar OC no recibida -> estado CANCELED.",
+    "Intentar cancelar OC con estado RECEIVED -> 422.",
+    "GET /{id}/pdf -> 200 con application/pdf (mock o vacío)."
+  ],
+  "entregables": [
+    "Órdenes de Compra con envío al proveedor y diferenciación bien/servicio."
+  ],
+  "modelos_adicionales": [
+    "PurchaseOrderTerm.cs – cláusulas y condiciones de la OC (procurement.purchase_order_term)."
+  ]
+}
